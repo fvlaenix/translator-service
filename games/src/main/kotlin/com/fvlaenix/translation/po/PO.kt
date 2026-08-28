@@ -15,6 +15,36 @@ import kotlin.io.path.name
 import kotlin.io.path.nameWithoutExtension
 import kotlin.io.path.outputStream
 
+enum class PoPatchFailureCategory(val label: String) {
+  MISSING_INVALID_SIDECAR("missing-invalid-sidecar"),
+  IDENTITY_ORDER_MISMATCH("identity-order-mismatch"),
+  SOURCE_ROW_MISMATCH("source-row-mismatch"),
+  WORKBOOK_SHAPE_CELL_TYPE_COUNT("workbook-shape-cell-type-count"),
+  PO_PARSE_UNSUPPORTED_PLURAL("po-parse-unsupported-plural"),
+  IO("io"),
+  OTHER("other")
+}
+
+class PoPatchFailureException(
+  val category: PoPatchFailureCategory,
+  relativePoFile: String,
+  cause: Throwable
+) : IllegalStateException(cause.message, cause) {
+  val relativePoFile: String? = safeRelativePoFile(relativePoFile)
+}
+
+private fun safeRelativePoFile(candidate: String): String? {
+  val normalized = candidate.replace('\\', '/')
+  if (normalized.startsWith('/') || normalized.split('/').any { it == ".." }) return null
+  return normalized.split('/').asSequence()
+  .filter { it.isNotEmpty() && it != "." && it != ".." }
+  .joinToString("/") { component ->
+    component.map { character ->
+      if (character.isLetterOrDigit() || character == '.' || character == '_' || character == '-') character else '_'
+    }.joinToString("")
+  }
+}
+
 /** Converts a tree of singular gettext PO files to sidecar-bound, two-column workbooks. */
 class PO(private val sourceRoot: Path) {
   fun createTranslationTables(outputRoot: Path) {
@@ -33,33 +63,145 @@ class PO(private val sourceRoot: Path) {
   fun patchFromTranslationTables(tablesRoot: Path, outputRoot: Path) {
     sourceFiles().forEach { source ->
       val relative = sourceRoot.relativize(source)
-      val table = tablesRoot.resolve(relative.xlsxName())
-      val sidecar = tablesRoot.resolve(relative.sidecarName())
-      val parsed = parse(source)
-      val identities = readSidecar(sidecar, source)
-      if (identities != parsed.entries.map { it.identity }) {
-        fail(source, "sidecar identity/order does not match the PO source: $sidecar")
-      }
-      val rows = readWorkbook(table, source, parsed.entries.size)
-      if (rows.size != parsed.entries.size) {
-        fail(source, "row count ${rows.size} does not match sidecar/source count ${parsed.entries.size}: $table")
-      }
-      rows.forEachIndexed { index, row ->
-        if (row[0] != identities[index].msgid) {
-          fail(source, "row ${index + 1} UNTRANSLATED value does not match sidecar msgid: $table")
+      try {
+        val table = tablesRoot.resolve(relative.xlsxName())
+        val sidecar = tablesRoot.resolve(relative.sidecarName())
+        val parsed = parse(source)
+        val identities = readSidecar(sidecar, source)
+        if (identities != parsed.entries.map { it.identity }) {
+          fail(source, "sidecar identity/order does not match the PO source: $sidecar")
         }
-      }
+        val rows = readWorkbook(table, source, parsed.entries.size)
+        if (rows.size != parsed.entries.size) {
+          fail(source, "row count ${rows.size} does not match sidecar/source count ${parsed.entries.size}: $table")
+        }
+        rows.forEachIndexed { index, row ->
+          if (row[0] != identities[index].msgid) {
+            fail(source, "row ${index + 1} UNTRANSLATED value does not match sidecar msgid: $table")
+          }
+        }
 
-      var result = parsed.text
-      parsed.entries.zip(rows).asReversed().forEach { (entry, row) ->
-        val translated = row[1]
-        if (translated.isNotBlank() && translated != entry.msgstr) {
-          result = result.replaceRange(entry.msgstrStart, entry.msgstrEnd, "msgstr ${quote(translated)}")
+        var result = parsed.text
+        parsed.entries.zip(rows).asReversed().forEach { (entry, row) ->
+          val translated = row[1]
+          if (translated.isNotBlank() && translated != entry.msgstr) {
+            result = result.replaceRange(entry.msgstrStart, entry.msgstrEnd, "msgstr ${quote(translated)}")
+          }
         }
+        val destination = outputRoot.resolve(relative)
+        destination.parent.createDirectories()
+        Files.writeString(destination, result, StandardCharsets.UTF_8)
+      } catch (error: Throwable) {
+        if (error is PoPatchFailureException) throw error
+        throw PoPatchFailureException(classifyPatchFailure(error), relative.toString(), error)
       }
-      val destination = outputRoot.resolve(relative)
-      destination.parent.createDirectories()
-      Files.writeString(destination, result, StandardCharsets.UTF_8)
+    }
+  }
+
+  /**
+   * Patches a selected PO tree from its current tables, allowing exactly one
+   * deliberately-approved missing final table row to be restored from an
+   * archived translation tree.  All identity comparisons are exact and the
+   * method deliberately exposes no PO values in diagnostics.
+   */
+  fun patchFromTranslationTablesWithSingleTrailingRecovery(
+    tablesRoot: Path,
+    outputRoot: Path,
+    archivedTranslationsRoot: Path,
+    recoveredRelativePoFile: String,
+    expectedSourceEntryCount: Int,
+    expectedTableEntryCount: Int
+  ): Int {
+    require(safeRelativePoFile(recoveredRelativePoFile) == recoveredRelativePoFile) {
+      "Recovery PO filename is not a safe relative path."
+    }
+    val sources = sourceFiles()
+    val sourceRelatives = sources.map { sourceRoot.relativize(it).toString().replace('\\', '/') }.toSet()
+    val archivedRelatives = poRelativeFiles(archivedTranslationsRoot)
+    require(archivedRelatives == sourceRelatives) { "Archived and source PO selections differ." }
+    require(recoveredRelativePoFile in sourceRelatives) { "Approved recovery PO file is not selected." }
+
+    var recovered = 0
+    sources.forEach { source ->
+      val relative = sourceRoot.relativize(source).toString().replace('\\', '/')
+      try {
+        val parsed = parse(source)
+        val archived = parse(archivedTranslationsRoot.resolve(relative))
+        require(archived.entries.map { it.identity } == parsed.entries.map { it.identity }) {
+          "Archived PO identities do not match source."
+        }
+        val relativePath = Path.of(relative)
+        val identities = readSidecar(tablesRoot.resolve(relativePath.sidecarName()), source)
+        val allowsRecovery = relative == recoveredRelativePoFile
+        val expectedTableEntries = if (allowsRecovery) parsed.entries.dropLast(1) else parsed.entries
+        if (allowsRecovery) {
+          require(parsed.entries.size == expectedSourceEntryCount && identities.size == expectedTableEntryCount) {
+            "Approved recovery PO does not have the expected source/table counts."
+          }
+          require(expectedTableEntryCount == expectedSourceEntryCount - 1) {
+            "Approved recovery counts must differ by exactly one."
+          }
+        }
+        require(identities == expectedTableEntries.map { it.identity }) { "Table identity/order does not match source prefix." }
+        if (allowsRecovery) require(parsed.entries.isNotEmpty()) { "Recovery source PO has no entries." }
+
+        val rows = readWorkbook(tablesRoot.resolve(relativePath.xlsxName()), source, expectedTableEntries.size)
+        require(rows.size == expectedTableEntries.size) { "Workbook row count does not match table identity count." }
+        rows.forEachIndexed { index, row ->
+          require(row[0] == identities[index].msgid) { "Workbook source row does not match table identity." }
+        }
+        val recoveredTranslation = if (allowsRecovery) archived.entries.last().msgstr.also {
+          require(it.isNotBlank() && it != parsed.entries.last().msgid) { "Archived recovery translation is not usable." }
+        } else null
+
+        var result = parsed.text
+        parsed.entries.zip(rows).asReversed().forEach { (entry, row) ->
+          if (row[1].isNotBlank() && row[1] != entry.msgstr) {
+            result = result.replaceRange(entry.msgstrStart, entry.msgstrEnd, "msgstr ${quote(row[1])}")
+          }
+        }
+        if (recoveredTranslation != null) {
+          val finalEntry = parsed.entries.last()
+          result = result.replaceRange(finalEntry.msgstrStart, finalEntry.msgstrEnd, "msgstr ${quote(recoveredTranslation)}")
+          recovered++
+        }
+        val destination = outputRoot.resolve(relative)
+        destination.parent.createDirectories()
+        Files.writeString(destination, result, StandardCharsets.UTF_8)
+      } catch (error: Throwable) {
+        if (error is PoPatchFailureException) throw error
+        throw PoPatchFailureException(classifyPatchFailure(error), relative, error)
+      }
+    }
+    require(recovered == 1) { "Expected exactly one trailing translation recovery." }
+    return recovered
+  }
+
+  private fun poRelativeFiles(root: Path): Set<String> {
+    require(Files.isDirectory(root)) { "Archived translations root is not a directory." }
+    return Files.walk(root).use { paths ->
+      paths.filter { Files.isRegularFile(it) && it.name.endsWith(".po", ignoreCase = true) }
+        .map { root.relativize(it).toString().replace('\\', '/') }
+        .toList().toSet()
+    }
+  }
+
+  private fun classifyPatchFailure(error: Throwable): PoPatchFailureCategory {
+    val messages = generateSequence(error) { it.cause }.mapNotNull(Throwable::message).joinToString("\n")
+    return when {
+      messages.contains("sidecar") && (
+        messages.contains("missing") || messages.contains("unsupported") || messages.contains("malformed") ||
+          messages.contains("checksum") || messages.contains("cannot read")
+        ) -> PoPatchFailureCategory.MISSING_INVALID_SIDECAR
+      messages.contains("sidecar identity/order") -> PoPatchFailureCategory.IDENTITY_ORDER_MISMATCH
+      messages.contains("UNTRANSLATED value does not match") -> PoPatchFailureCategory.SOURCE_ROW_MISMATCH
+      messages.contains("workbook") || messages.contains("worksheet") || messages.contains("row count") ||
+        messages.contains("non-text worksheet cell") -> PoPatchFailureCategory.WORKBOOK_SHAPE_CELL_TYPE_COUNT
+      messages.contains("PO line") || messages.contains("plural") || messages.contains("gettext") ||
+        messages.contains("quoted") || messages.contains("escape") || messages.contains("msgid") ||
+        messages.contains("UTF-8") -> PoPatchFailureCategory.PO_PARSE_UNSUPPORTED_PLURAL
+      generateSequence(error) { it.cause }.any { it is java.io.IOException } -> PoPatchFailureCategory.IO
+      else -> PoPatchFailureCategory.OTHER
     }
   }
 
