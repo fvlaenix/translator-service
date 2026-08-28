@@ -71,6 +71,8 @@ ${translationGuidance.joinToString("\n") { "    <rule>${escapeXml(it)}</rule>" }
     <rule>Maintain the same number of lines in the output JSON as there are dialogue entries in the input.</rule>
     <rule>Do not include any extra keys or metadata—only "name" (if present) and "text."</rule>
     <rule>Ensure the JSON is well-formed and indented (2 or 4 spaces).</rule>
+    <rule>In your JSON output, write every backslash from the input as a double backslash: \c[9] becomes \\c[9], \n[6] becomes \\n[6]. The control codes must read back exactly as they were.</rule>
+    <rule>Never leave a "text" value empty. If a line needs no translation, repeat the input text unchanged.</rule>
   </rules>
   <input>"""
     )
@@ -166,6 +168,7 @@ ${translationGuidance.joinToString("\n") { "    <rule>${escapeXml(it)}</rule>" }
       if (responseWithoutTrash.startsWith("```") && responseWithoutTrash.endsWith("```")) {
         responseWithoutTrash = responseWithoutTrash.removePrefix("```").removeSuffix("```").trim()
       }
+      responseWithoutTrash = responseWithoutTrash.replace(Regex("""\\(?![\\/"bfnrtu])"""), "\\\\")
 
       val jsonTranslations = JSON.decodeFromString<List<JsonObject>>(responseWithoutTrash)
 
