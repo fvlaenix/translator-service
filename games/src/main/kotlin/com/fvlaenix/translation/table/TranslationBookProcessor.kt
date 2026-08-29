@@ -59,11 +59,15 @@ class TranslationBookProcessor(
    *
    * @param books Collection of books to translate.
    */
-  suspend fun processBooks(books: List<TranslationBook>) = coroutineScope {
+  suspend fun processBooks(
+    books: List<TranslationBook>,
+    onBookProcessed: (TranslationBook) -> Unit = {}
+  ) = coroutineScope {
     books.forEachIndexed { index, book ->
       println("Translate book ${book.path}")
       try {
         processBook(book)
+        onBookProcessed(book)
       } catch (e: Exception) {
         throw Exception("Exception while processing book ${book.name}", e)
       }
