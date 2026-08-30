@@ -3,6 +3,7 @@ package com.fvlaenix.translation.table
 import com.fvlaenix.translation.FilesUtil
 import java.nio.file.Path
 import kotlin.io.path.inputStream
+import kotlin.io.path.isRegularFile
 
 /**
  * Loads and saves translation books from/to XLSX files.
@@ -59,6 +60,36 @@ class TranslationBookRepository(
     books.forEach { book ->
       saveBook(book, outputDirectory)
     }
+  }
+
+  /**
+   * Saves only translations that are still blank in the persisted workbook.
+   *
+   * This is intended for a user-edited, in-place working tree: an edit made
+   * after a translation run started always wins over the in-memory result.
+   */
+  fun fillBlankTranslationsAndSave(book: TranslationBook, directory: Path) {
+    val existingPath = directory.resolve(book.path)
+    if (!existingPath.isRegularFile()) {
+      saveBook(book, directory)
+      return
+    }
+
+    val persisted = loadBook(existingPath, directory)
+    require(persisted.translationBook.size == book.translationBook.size) {
+      "Workbook changed while translating: row count differs for ${book.path}."
+    }
+    var changed = false
+    persisted.translationBook.zip(book.translationBook).forEachIndexed { index, (current, translated) ->
+      require(current.toTranslate == translated.toTranslate) {
+        "Workbook changed while translating: source row ${index + 1} differs for ${book.path}."
+      }
+      if (current.translate == null && translated.translate != null) {
+        current.translate = translated.translate
+        changed = true
+      }
+    }
+    if (changed) saveBook(persisted, directory)
   }
 
   fun hasTranslationFiles(path: Path): Boolean {

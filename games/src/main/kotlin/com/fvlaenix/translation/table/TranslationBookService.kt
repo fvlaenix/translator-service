@@ -48,11 +48,20 @@ class TranslationBookService(
    *
    * Validates input rows before translation. Cancelling the coroutine cancels the operation.
    */
-  suspend fun translate(checkpointOutputPath: Path? = null) = coroutineScope {
+  suspend fun translate(
+    checkpointOutputPath: Path? = null,
+    preserveCheckpointEdits: Boolean = false
+  ) = coroutineScope {
     ensureActive()
     validator.validateBooksOrThrow(books)
     processor.processBooks(books) { book ->
-      checkpointOutputPath?.let { repository.saveBook(book, it) }
+      checkpointOutputPath?.let { checkpoint ->
+        if (preserveCheckpointEdits) {
+          repository.fillBlankTranslationsAndSave(book, checkpoint)
+        } else {
+          repository.saveBook(book, checkpoint)
+        }
+      }
     }
   }
 
