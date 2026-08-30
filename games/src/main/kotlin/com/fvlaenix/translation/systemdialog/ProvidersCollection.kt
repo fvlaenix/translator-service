@@ -34,12 +34,15 @@ class ProvidersCollection(private val providers: List<SystemDialogProvider<*>>) 
   }
 
   companion object {
-    fun defaultProvidersCollection(namesService: NamesService): ProvidersCollection =
+    fun defaultProvidersCollection(
+      namesService: NamesService,
+      localizeUppercaseNames: Boolean = false
+    ): ProvidersCollection =
       ProvidersCollection(
         listOf(
           ElmiaNameDialogProvider(namesService),
           SylphNameDialogProvider(namesService),
-          Bo10FNameDialogProvider(),
+          Bo10FNameDialogProvider(namesService, localizeUppercaseNames),
           IconDialogProvider()
         )
       )
