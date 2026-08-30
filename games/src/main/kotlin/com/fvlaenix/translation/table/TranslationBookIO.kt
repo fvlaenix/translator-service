@@ -3,8 +3,12 @@ package com.fvlaenix.translation.table
 import io.github.evanrupert.excelkt.workbook
 import org.apache.poi.xssf.usermodel.XSSFWorkbook
 import java.io.InputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteIfExists
 import kotlin.io.path.name
 
 /**
@@ -107,8 +111,9 @@ class TranslationBookIO {
    * @throws TranslationBookIOException When writing fails.
    */
   fun write(book: TranslationBook, parentDirectory: Path) {
+    val writePath = parentDirectory.resolve(book.path)
+    val temporaryPath = writePath.resolveSibling(".${writePath.fileName}.writing.xlsx")
     try {
-      val writePath = parentDirectory.resolve(book.path)
       writePath.parent.createDirectories()
 
       val prefix = determinePrefix(book.translationBook)
@@ -130,9 +135,21 @@ class TranslationBookIO {
             }
           }
         }
-      }.write(writePath.toString())
+      }.write(temporaryPath.toString())
+      try {
+        Files.move(
+          temporaryPath,
+          writePath,
+          StandardCopyOption.ATOMIC_MOVE,
+          StandardCopyOption.REPLACE_EXISTING
+        )
+      } catch (_: AtomicMoveNotSupportedException) {
+        Files.move(temporaryPath, writePath, StandardCopyOption.REPLACE_EXISTING)
+      }
     } catch (e: Exception) {
       throw TranslationBookIOException("Failed to write translation book to $parentDirectory/${book.path}", e)
+    } finally {
+      temporaryPath.deleteIfExists()
     }
   }
 

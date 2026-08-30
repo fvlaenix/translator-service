@@ -50,6 +50,7 @@ class TranslationBookProcessor(
     }
 
     validateNameTranslations(book)
+    validateSpecialCodeTranslations(book)
   }
 
   /**
@@ -93,14 +94,14 @@ class TranslationBookProcessor(
       .mapIndexed { index, translationData -> Pair(index, translationData) }
 
     linesWithTranslation.forEach { (_, translationData) ->
+      if (translationData.translate != null) return@forEach
+
       try {
         val translation = namesService[translationData.toTranslate]
         translationData.translate = translation
         return@forEach
       } catch (_: TranslationBookService.KeyNotFoundException) {
       }
-
-      if (translationData.translate != null) return@forEach
 
       if (cache.contains(translationData.toTranslate)) {
         translationData.translate = cache[translationData.toTranslate]
@@ -202,6 +203,17 @@ class TranslationBookProcessor(
           }
         }
       }
+    }
+  }
+
+  private fun validateSpecialCodeTranslations(book: TranslationBook) {
+    book.translationBook.forEachIndexed { index, translationData ->
+      val translation = translationData.translate ?: return@forEachIndexed
+      val mismatch = SpecialCodeSequenceValidator.mismatch(translationData.toTranslate, translation) ?: return@forEachIndexed
+      println(
+        "Special-code sequence mismatch. Book: ${book.path}, line: ${index + 1}; " +
+          "source=${mismatch.first}; translation=${mismatch.second}"
+      )
     }
   }
 
