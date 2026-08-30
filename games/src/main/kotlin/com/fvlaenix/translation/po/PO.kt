@@ -76,7 +76,7 @@ class PO(private val sourceRoot: Path) {
           fail(source, "row count ${rows.size} does not match sidecar/source count ${parsed.entries.size}: $table")
         }
         rows.forEachIndexed { index, row ->
-          if (row[0] != identities[index].msgid) {
+          if (!sameWorkbookSourceText(row[0], identities[index].msgid)) {
             fail(source, "row ${index + 1} UNTRANSLATED value does not match sidecar msgid: $table")
           }
         }
@@ -148,7 +148,9 @@ class PO(private val sourceRoot: Path) {
         val rows = readWorkbook(tablesRoot.resolve(relativePath.xlsxName()), source, expectedTableEntries.size)
         require(rows.size == expectedTableEntries.size) { "Workbook row count does not match table identity count." }
         rows.forEachIndexed { index, row ->
-          require(row[0] == identities[index].msgid) { "Workbook source row does not match table identity." }
+          require(sameWorkbookSourceText(row[0], identities[index].msgid)) {
+            "Workbook source row does not match table identity."
+          }
         }
         val recoveredTranslation = if (allowsRecovery) archived.entries.last().msgstr.also {
           require(it.isNotBlank() && it != parsed.entries.last().msgid) { "Archived recovery translation is not usable." }
@@ -245,7 +247,10 @@ class PO(private val sourceRoot: Path) {
             worksheetRows.size >= 2 && isMagicRow(worksheetRows[0]) && isGenericHeader(worksheetRows[1])
           ) worksheetRows.drop(2) else worksheetRows
           val rows = dataRows.mapIndexed { index, row ->
-            if (row.firstCellNum < 0 || row.lastCellNum != 2.toShort()) {
+            val hasNonBlankTrailingCell = (2 until row.lastCellNum.coerceAtLeast(2)).any { column ->
+              !cellText(row.getCell(column)).isBlank()
+            }
+            if (row.firstCellNum < 0 || row.lastCellNum < 2.toShort() || hasNonBlankTrailingCell) {
               fail(source, "worksheet row ${index + 1} must contain exactly two columns: $path")
             }
             listOf(cellText(row.getCell(0)), cellText(row.getCell(1)))
@@ -264,6 +269,13 @@ class PO(private val sourceRoot: Path) {
     if (cell.cellType != CellType.STRING) throw IllegalStateException("non-text worksheet cell")
     return cell.stringCellValue
   }
+
+  /**
+   * Excel commonly rewrites CRLF cell line breaks as LF while preserving the
+   * displayed text.  The PO identity remains strict for every other character.
+   */
+  private fun sameWorkbookSourceText(actual: String, expected: String): Boolean =
+    actual.replace("\r\n", "\n") == expected.replace("\r\n", "\n")
 
   private fun isMagicRow(row: org.apache.poi.ss.usermodel.Row): Boolean =
     row.firstCellNum == 0.toShort() && row.lastCellNum == 3.toShort() &&
