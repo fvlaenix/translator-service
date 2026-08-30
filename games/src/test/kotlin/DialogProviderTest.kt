@@ -78,4 +78,51 @@ class DialogProviderTest {
     listOf(Bo10FNameDialogProvider.Bo10FDialog("ROSE")),
     "ROSE\nАбракадабра абракадабра"
     )
+
+  private fun assertMarkerRoundTrip(
+    input: String,
+    expectedText: String,
+    translatedText: String,
+    expectedMarker: String,
+    provider: ProvidersCollection = defaultDialogProvider()
+  ) {
+    val parsed = provider.get(input)
+    assertEquals(expectedText, parsed.result)
+    assertEquals(1, parsed.system.size)
+    assertEquals("$expectedMarker\n$translatedText", provider.restore(translatedText, parsed))
+  }
+
+  @Test
+  fun `a quoted line after a sentence does not introduce a second speaker`() =
+    assertMarkerRoundTrip(
+      "TOKENA\nsrc1。\n「src2。」",
+      "src1。 「src2。」",
+      "dst1. \"dst2.\"",
+      "TOKENA"
+    )
+
+  @Test
+  fun `a comma or closing quote ends a dialogue prefix without naming a speaker`() {
+    assertMarkerRoundTrip("TOKENA\nsrc1，\n「src2」。", "src1， 「src2」。", "dst1", "TOKENA")
+    assertMarkerRoundTrip("TOKENB\nsrc1」\n「src2」", "src1」 「src2」", "dst2", "TOKENB")
+  }
+
+  @Test
+  fun `uppercase speaker uses names service only when enabled`() {
+    val mapping = NamesService(mapOf("TOKEN" to "mapped"))
+    val defaults = ProvidersCollection.defaultProvidersCollection(mapping)
+    val localized = ProvidersCollection.defaultProvidersCollection(mapping, localizeUppercaseNames = true)
+
+    assertMarkerRoundTrip("TOKEN\nsrc1", "src1", "dst1", "TOKEN", defaults)
+    assertMarkerRoundTrip("TOKEN\nsrc1", "src1", "dst1", "mapped", localized)
+    assertMarkerRoundTrip("TOKENB\nsrc1", "src1", "dst1", "TOKENB", localized)
+  }
+
+  @Test
+  fun `composite speaker marker uses its exact mapping`() {
+    val mapping = NamesService(mapOf("TOKEN" to "mapped", "TOKENA" to "mapped A"))
+    val localized = ProvidersCollection.defaultProvidersCollection(mapping, localizeUppercaseNames = true)
+
+    assertMarkerRoundTrip("TOKENA\nsrc1", "src1", "dst1", "mapped A", localized)
+  }
 }
