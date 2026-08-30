@@ -47,20 +47,24 @@ private fun safeRelativePoFile(candidate: String): String? {
 
 /** Converts a tree of singular gettext PO files to sidecar-bound, two-column workbooks. */
 class PO(private val sourceRoot: Path) {
-  fun createTranslationTables(outputRoot: Path) {
+  fun createTranslationTables(outputRoot: Path, blankExistingTranslations: Boolean = false) {
     sourceFiles().forEach { source ->
       val parsed = parse(source)
       val relative = sourceRoot.relativize(source)
       val workbookPath = outputRoot.resolve(relative.xlsxName())
       workbookPath.parent.createDirectories()
       writeWorkbook(workbookPath, parsed.entries.map {
-        listOf(it.msgid, if (it.msgstr == it.msgid) "" else it.msgstr)
+        listOf(it.msgid, if (blankExistingTranslations || it.msgstr == it.msgid) "" else it.msgstr)
       })
       writeSidecar(outputRoot.resolve(relative.sidecarName()), parsed.entries.map { it.identity })
     }
   }
 
-  fun patchFromTranslationTables(tablesRoot: Path, outputRoot: Path) {
+  fun patchFromTranslationTables(
+    tablesRoot: Path,
+    outputRoot: Path,
+    writeBlankTranslations: Boolean = false
+  ) {
     sourceFiles().forEach { source ->
       val relative = sourceRoot.relativize(source)
       try {
@@ -84,7 +88,7 @@ class PO(private val sourceRoot: Path) {
         var result = parsed.text
         parsed.entries.zip(rows).asReversed().forEach { (entry, row) ->
           val translated = row[1]
-          if (translated.isNotBlank() && translated != entry.msgstr) {
+          if ((writeBlankTranslations || translated.isNotBlank()) && translated != entry.msgstr) {
             result = result.replaceRange(entry.msgstrStart, entry.msgstrEnd, "msgstr ${quote(translated)}")
           }
         }
