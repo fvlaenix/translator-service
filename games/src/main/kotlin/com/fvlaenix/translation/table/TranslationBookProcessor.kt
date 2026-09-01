@@ -1,6 +1,7 @@
 package com.fvlaenix.translation.table
 
 import com.fvlaenix.translation.NamesService
+import com.fvlaenix.translation.retainsUnlocalizedSpeakerMarker
 import com.fvlaenix.translation.systemdialog.Bo10FNameDialogProvider
 import com.fvlaenix.translation.systemdialog.ElmiaNameDialogProvider
 import com.fvlaenix.translation.systemdialog.ProvidersCollection
@@ -195,12 +196,10 @@ class TranslationBookProcessor(
         if (translatedName == "Volunteer Army") return@forEach
         if (translatedName == "Common") return@forEach
 
-        if (translationData.translate?.contains(translatedName, ignoreCase = true) == false) {
-          if (logSensitiveContent) {
-            println("Name \"$translatedName\" should be inside line \"${translationData.translate}\", but it isn't. Book: ${book.path}, line: $index")
-          } else {
-            println("A required name is absent from the translation. Book: ${book.path}, line: $index")
-          }
+        if (translationData.translate?.contains(translatedName, ignoreCase = true) == false &&
+          !retainsUnlocalizedSpeakerMarker(translationData.toTranslate, translationData.translate ?: "", toTranslateName)
+        ) {
+          println("WARNING: A required name is absent from the translation. Book: ${book.path}, line: $index")
         }
       }
     }
@@ -209,11 +208,9 @@ class TranslationBookProcessor(
   private fun validateSpecialCodeTranslations(book: TranslationBook) {
     book.translationBook.forEachIndexed { index, translationData ->
       val translation = translationData.translate ?: return@forEachIndexed
-      val mismatch = SpecialCodeSequenceValidator.mismatch(translationData.toTranslate, translation) ?: return@forEachIndexed
-      println(
-        "Special-code sequence mismatch. Book: ${book.path}, line: ${index + 1}; " +
-          "source=${mismatch.first}; translation=${mismatch.second}"
-      )
+      if (SpecialCodeSequenceValidator.mismatch(translationData.toTranslate, translation) != null) {
+        println("Special-code sequence mismatch. Book: ${book.path}, line: ${index + 1}")
+      }
     }
   }
 
