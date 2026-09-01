@@ -15,6 +15,10 @@ import kotlin.io.path.name
 import kotlin.io.path.nameWithoutExtension
 import kotlin.io.path.outputStream
 
+internal data class PoTableIdentity(val context: String?, val msgid: String)
+internal data class PoTableRow(val identity: PoTableIdentity, val translation: String)
+internal data class PoCatalogEntry(val identity: PoTableIdentity, val translation: String)
+
 enum class PoPatchFailureCategory(val label: String) {
   MISSING_INVALID_SIDECAR("missing-invalid-sidecar"),
   IDENTITY_ORDER_MISMATCH("identity-order-mismatch"),
@@ -47,6 +51,48 @@ private fun safeRelativePoFile(candidate: String): String? {
 
 /** Converts a tree of singular gettext PO files to sidecar-bound, two-column workbooks. */
 class PO(private val sourceRoot: Path) {
+  internal fun catalogPaths(): List<Path> = sourceFiles().map(sourceRoot::relativize)
+
+  internal fun readCatalog(relativePoFile: Path): List<PoCatalogEntry> {
+    requireRelativePoPath(relativePoFile)
+    val source = sourceRoot.resolve(relativePoFile).normalize()
+    require(source.startsWith(sourceRoot.normalize()) && Files.isRegularFile(source)) {
+      "PO catalog path is not a regular file under the source root."
+    }
+    return parse(source).entries.map { PoCatalogEntry(it.identity, it.msgstr) }
+  }
+
+  internal fun readTranslationTable(tablesRoot: Path, relativePoFile: Path): List<PoTableRow> {
+    requireRelativePoPath(relativePoFile)
+    val identities = readSidecar(tablesRoot.resolve(relativePoFile.sidecarName()), relativePoFile)
+    val rows = readWorkbook(tablesRoot.resolve(relativePoFile.xlsxName()), relativePoFile, identities.size)
+    if (rows.size != identities.size) fail(relativePoFile, "row count does not match sidecar count")
+    return identities.zip(rows).mapIndexed { index, (identity, row) ->
+      if (!sameWorkbookSourceText(row[0], identity.msgid)) {
+        fail(relativePoFile, "row ${index + 1} UNTRANSLATED value does not match sidecar msgid")
+      }
+      PoTableRow(identity, row[1])
+    }
+  }
+
+  internal fun writeTranslationTable(tablesRoot: Path, relativePoFile: Path, rows: List<PoTableRow>) {
+    requireRelativePoPath(relativePoFile)
+    val workbookPath = tablesRoot.resolve(relativePoFile.xlsxName())
+    workbookPath.parent.createDirectories()
+    writeWorkbook(
+      workbookPath,
+      rows.map { listOf(it.identity.msgid, it.translation) }
+    )
+    writeSidecar(tablesRoot.resolve(relativePoFile.sidecarName()), rows.map(PoTableRow::identity))
+  }
+
+  private fun requireRelativePoPath(relativePoFile: Path) {
+    require(
+      !relativePoFile.isAbsolute && relativePoFile.normalize() == relativePoFile &&
+        relativePoFile.name.endsWith(".po", ignoreCase = true) && relativePoFile.none { it.toString() == ".." }
+    ) { "Translation table path must be a normalized relative PO path." }
+  }
+
   fun createTranslationTables(outputRoot: Path, blankExistingTranslations: Boolean = false) {
     sourceFiles().forEach { source ->
       val parsed = parse(source)
@@ -294,7 +340,7 @@ class PO(private val sourceRoot: Path) {
     row[0].equals("totranslate", true) && row[1].equals("translated", true) ||
       row[0].equals("untranslated", true) && row[1].equals("translated", true)
 
-  private fun writeSidecar(path: Path, identities: List<Identity>) {
+  private fun writeSidecar(path: Path, identities: List<PoTableIdentity>) {
     path.parent.createDirectories()
     val encoded = identities.map(::encodeIdentity)
     val payload = encoded.joinToString("\n")
@@ -311,7 +357,7 @@ class PO(private val sourceRoot: Path) {
     )
   }
 
-  private fun readSidecar(path: Path, source: Path): List<Identity> {
+  private fun readSidecar(path: Path, source: Path): List<PoTableIdentity> {
     if (!Files.isRegularFile(path)) fail(source, "missing PO identity sidecar: $path")
     val lines = try {
       strictUtf8(path).lines().dropLastWhile(String::isEmpty)
@@ -335,13 +381,13 @@ class PO(private val sourceRoot: Path) {
     }
   }
 
-  private fun encodeIdentity(identity: Identity): String =
+  private fun encodeIdentity(identity: PoTableIdentity): String =
     encodeNullable(identity.context) + "\t" + encode(identity.msgid)
 
-  private fun decodeIdentity(line: String): Identity {
+  private fun decodeIdentity(line: String): PoTableIdentity {
     val parts = line.split('\t')
     require(parts.size == 2)
-    return Identity(decodeNullable(parts[0]), decode(parts[1]))
+    return PoTableIdentity(decodeNullable(parts[0]), decode(parts[1]))
   }
 
   private fun encodeNullable(value: String?): String = if (value == null) "N" else "S${encode(value)}"
@@ -358,9 +404,8 @@ class PO(private val sourceRoot: Path) {
   private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
     .digest(value.toByteArray(StandardCharsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
-  private data class Identity(val context: String?, val msgid: String)
   private data class Entry(
-    val identity: Identity,
+    val identity: PoTableIdentity,
     val msgstr: String,
     val msgstrStart: Int,
     val msgstrEnd: Int
@@ -424,7 +469,7 @@ class PO(private val sourceRoot: Path) {
     if (!validOrder) fail(path, "invalid gettext field order")
     if (msgid.value.isEmpty()) return null // gettext metadata header
     return Entry(
-      Identity(fields["msgctxt"]?.value?.toString(), msgid.value.toString()),
+      PoTableIdentity(fields["msgctxt"]?.value?.toString(), msgid.value.toString()),
       msgstr.value.toString(),
       msgstr.start,
       msgstr.end
