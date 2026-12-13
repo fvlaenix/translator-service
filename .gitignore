@@ -48,3 +48,6 @@ bin/
 /src/main/resources/summarizer-prompt.txt
 /ai_logs/
 /result/
+
+# Local model credentials loaded from the classpath
+/games/src/main/resources/*token*
