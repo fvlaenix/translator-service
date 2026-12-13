@@ -15,6 +15,9 @@ import kotlin.io.path.name
 import kotlin.io.path.nameWithoutExtension
 import kotlin.io.path.outputStream
 
+internal fun Path.xlsxName(): Path = resolveSibling("$nameWithoutExtension.xlsx")
+internal fun Path.sidecarName(): Path = resolveSibling("$fileName.keys.txt")
+
 internal data class PoTableIdentity(val context: String?, val msgid: String)
 internal data class PoTableRow(val identity: PoTableIdentity, val translation: String)
 internal data class PoCatalogEntry(val identity: PoTableIdentity, val translation: String)
@@ -265,11 +268,6 @@ class PO(private val sourceRoot: Path) {
         .toList()
     }
   }
-
-  private fun Path.xlsxName(): Path = parent?.resolve("${fileName.nameWithoutExtension}.xlsx")
-    ?: Path.of("${fileName.nameWithoutExtension}.xlsx")
-
-  private fun Path.sidecarName(): Path = parent?.resolve("${fileName}.keys.txt") ?: Path.of("${fileName}.keys.txt")
 
   private fun writeWorkbook(path: Path, rows: List<List<String>>) {
     XSSFWorkbook().use { workbook ->
