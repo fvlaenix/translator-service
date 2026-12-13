@@ -1,6 +1,7 @@
 package com.fvlaenix.translation
 
 import com.fvlaenix.translation.table.TranslationBookService
+import java.util.Properties
 import kotlin.io.path.Path
 import kotlin.io.path.readLines
 
@@ -20,10 +21,17 @@ class NamesService(private val properties: Map<String, String>) {
   )
 
   companion object {
+    internal const val PROPERTIES_HEADER = "UTF-8 name translations"
+
     /**
      * Parses properties file format, handling comments, empty lines, and escaped characters
      */
     private fun parsePropertiesFile(lines: List<String>): Map<String, String> {
+      // Generated files use standard properties escaping. Preserve legacy files' literal backslashes.
+      if (lines.firstOrNull() == "#$PROPERTIES_HEADER") {
+        val properties = Properties().apply { load(lines.joinToString("\n").reader()) }
+        return properties.stringPropertyNames().associateWith(properties::getProperty)
+      }
       return lines
         .map { it.trim() }
         .filter { it.isNotEmpty() && !it.startsWith("#") } // Skip empty lines and comments

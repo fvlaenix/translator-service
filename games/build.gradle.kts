@@ -30,6 +30,13 @@ dependencies {
   testImplementation(libs.mockito.kotlin)
 }
 
+tasks.register<JavaExec>("translateNames") {
+  group = "application"
+  description = "Translate workbook names with --args='<input-directory> <output-file> <target-language> <model>'."
+  classpath = sourceSets.main.get().runtimeClasspath
+  mainClass.set("com.fvlaenix.translation.RunNameTranslationKt")
+}
+
 tasks.test {
   useJUnitPlatform()
 }
