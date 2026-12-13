@@ -150,4 +150,43 @@ class SpecialCodeSequenceValidatorTest {
       SpecialCodeSequenceValidator.Mode.SCRIPT
     ))
   }
+
+  @Test
+  fun `exact mode preserves the order and count of physical breaks among codes`() {
+    val exact = SpecialCodeSequenceValidator.Mode.EXACT
+    val source = "\\C[1]First\r\nSecond\\C[0]"
+    assertNull(SpecialCodeSequenceValidator.mismatch(source, "\\C[1]One\nTwo\\C[0]", exact))
+    listOf(
+      "\\C[1]One Two\\C[0]",
+      "\\C[1]One\\nTwo\\C[0]",
+      "\\C[1]One\n\nTwo\\C[0]",
+      "\\C[1]One\\C[0]\nTwo",
+      "\\C[0]One\nTwo\\C[1]"
+    ).forEach { changed ->
+      assertNotNull(SpecialCodeSequenceValidator.mismatch(source, changed, exact))
+    }
+    assertNotNull(SpecialCodeSequenceValidator.mismatch("One", "One\rTwo", exact))
+  }
+
+  @Test
+  fun `exact mode protects case and interpolation while allowing prose edits`() {
+    val exact = SpecialCodeSequenceValidator.Mode.EXACT
+    val source = "\\BFirst #{value}/B"
+    assertNull(SpecialCodeSequenceValidator.mismatch(source, "\\BSecond #{value}/B", exact))
+    assertNotNull(SpecialCodeSequenceValidator.mismatch(source, "\\bFirst #{value}/B", exact))
+    assertNotNull(SpecialCodeSequenceValidator.mismatch(source, "\\BFirst #{value}/b", exact))
+    assertNotNull(SpecialCodeSequenceValidator.mismatch(source, "\\BFirst #{other}/B", exact))
+    assertNotNull(SpecialCodeSequenceValidator.mismatch(source, "#{value}\\BFirst/B", exact))
+  }
+
+  @Test
+  fun `exact mode checks commands following doubled backslashes`() {
+    val exact = SpecialCodeSequenceValidator.Mode.EXACT
+    val source = """\\C[1]Sample\\N"""
+    assertNull(SpecialCodeSequenceValidator.mismatch(source, """\\C[1]Example\\N""", exact))
+    assertNotNull(SpecialCodeSequenceValidator.mismatch(source, """\\C[2]Sample\\N""", exact))
+    assertNotNull(SpecialCodeSequenceValidator.mismatch(source, """\\C[1]Sample\\n""", exact))
+    assertNotNull(SpecialCodeSequenceValidator.mismatch(source, """\C[1]Sample\\N""", exact))
+    assertNotNull(SpecialCodeSequenceValidator.mismatch("""\\S!{1:x}""", """\\S!{2:x}""", exact))
+  }
 }

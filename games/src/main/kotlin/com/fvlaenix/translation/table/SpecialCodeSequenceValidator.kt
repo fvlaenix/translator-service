@@ -2,7 +2,7 @@ package com.fvlaenix.translation.table
 
 /** Extracts the RPG Maker and ATS special-code sequence that a translation must preserve. */
 internal object SpecialCodeSequenceValidator {
-  enum class Mode { PROSE, SCRIPT }
+  enum class Mode { PROSE, SCRIPT, EXACT }
 
   private val bareEscapeCodes = listOf(
     "RESUB",
@@ -30,7 +30,7 @@ internal object SpecialCodeSequenceValidator {
     val translationTokens = tokens(translation, mode)
     if (sourceTokens == translationTokens) return null
 
-    if (mode == Mode.SCRIPT) return sourceTokens to translationTokens
+    if (mode != Mode.PROSE) return sourceTokens to translationTokens
 
     // RPG Maker converts a bare \N into the same line break represented by a
     // physical LF/CRLF. Only use physical newlines as an equivalence fallback:
@@ -54,9 +54,14 @@ internal object SpecialCodeSequenceValidator {
     while (index < text.length) {
       when (text[index]) {
         '\\' -> {
-          val end = escapeTokenEnd(text, index)
+          var end = escapeTokenEnd(text, index)
+          if (mode == Mode.EXACT && text.startsWith("\\\\", index) && text.getOrNull(end)?.isLetter() == true) {
+            val command = escapeTokenEnd(text, index + 1)
+            val suffix = text.substring(end, command)
+            if (suffix.uppercase() in bareEscapeCodes || '[' in suffix || '{' in suffix) end = command
+          }
           val token = text.substring(index, end)
-          tokens += if (mode == Mode.SCRIPT) token else normalizeEscapeToken(token)
+          tokens += if (mode == Mode.PROSE) normalizeEscapeToken(token) else token
           index = end
         }
 
@@ -72,14 +77,15 @@ internal object SpecialCodeSequenceValidator {
             if (commandEnd == null) {
               index++
             } else {
-              tokens += text.substring(index, commandEnd).uppercase()
+              val command = text.substring(index, commandEnd)
+              tokens += if (mode == Mode.EXACT) command else command.uppercase()
               index = commandEnd
             }
           }
         }
 
         '#' -> {
-          if (mode == Mode.SCRIPT && text.getOrNull(index + 1) == '{') {
+          if (mode != Mode.PROSE && text.getOrNull(index + 1) == '{') {
             val end = delimitedEnd(text, index + 1, '{', '}')
             tokens += text.substring(index, end)
             index = end
@@ -90,7 +96,7 @@ internal object SpecialCodeSequenceValidator {
 
         '\r', '\n' -> {
           when {
-            mode == Mode.SCRIPT -> tokens += "<PHYSICAL-LINE-BREAK>"
+            mode != Mode.PROSE -> tokens += "<PHYSICAL-LINE-BREAK>"
             proseLineBreakEquivalence -> tokens += "\\N"
           }
           index += if (text[index] == '\r' && text.getOrNull(index + 1) == '\n') 2 else 1
